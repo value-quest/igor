@@ -326,7 +326,7 @@ func (a *App) cmdDoctor() *cobra.Command {
 			var missingDirs, missingPHPs []string
 			all, _ := a.Registry.All()
 			for _, e := range all {
-				if e.Type != "php" {
+				if !e.IsPHPSite() {
 					continue
 				}
 				if info, err := os.Stat(e.Dir); err != nil || !info.IsDir() {

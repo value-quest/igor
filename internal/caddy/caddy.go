@@ -1,9 +1,15 @@
 package caddy
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
+	"time"
 
 	"github.com/value-quest/igor/internal/config"
 	"github.com/value-quest/igor/internal/launchd"
@@ -110,24 +116,96 @@ exec "$bin/frankenphp" run --config "$IGOR_HOME/Caddyfile" --adapter caddyfile
 	return file, nil
 }
 
+// HasLaravelOctane reports whether dir is a Laravel project with laravel/octane in composer.json.
+func HasLaravelOctane(dir string) bool {
+	if _, err := os.Stat(filepath.Join(dir, "artisan")); err != nil {
+		return false
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "composer.json"))
+	if err != nil {
+		return false
+	}
+	var pkg struct {
+		Require    map[string]string `json:"require"`
+		RequireDev map[string]string `json:"require-dev"`
+	}
+	if err := json.Unmarshal(raw, &pkg); err != nil {
+		return false
+	}
+	_, inReq := pkg.Require["laravel/octane"]
+	_, inDev := pkg.RequireDev["laravel/octane"]
+	return inReq || inDev
+}
+
+// ReloadOctaneWorkers reloads an Octane FrankenPHP site's workers via its Caddy admin API
+// (same GET -> PATCH /config/apps/frankenphp flow as `php artisan octane:reload`).
+func ReloadOctaneWorkers(port string) error {
+	p, err := strconv.Atoi(port)
+	if err != nil {
+		return err
+	}
+	adminURL := fmt.Sprintf("http://127.0.0.1:%d/config/apps/frankenphp", p+1000)
+	client := &http.Client{Timeout: 2 * time.Second}
+
+	resp, err := client.Get(adminURL)
+	if err != nil {
+		return err
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("octane admin GET %s returned HTTP %d", adminURL, resp.StatusCode)
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, adminURL, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Cache-Control", "must-revalidate")
+
+	patchResp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	patchResp.Body.Close()
+	if patchResp.StatusCode < 200 || patchResp.StatusCode >= 300 {
+		return fmt.Errorf("octane admin PATCH %s returned HTTP %d", adminURL, patchResp.StatusCode)
+	}
+	return nil
+}
+
 func (m *Manager) WriteSiteRunner() (string, error) {
 	if err := m.cfg.EnsureDir(m.cfg.ShimDir); err != nil {
 		return "", err
 	}
 	file := filepath.Join(m.cfg.ShimDir, "igor-site")
 	content := `#!/bin/bash
-# igor: runs one site's FrankenPHP backend using the PHP version from sites.tsv
+# igor: runs one site's FrankenPHP backend (or Laravel Octane, watched by igor watch) using sites.tsv
 set -eu
 name="$1"
 IGOR_HOME="${IGOR_HOME:-$HOME/.igor}"
 PHP_ROOT="${IGOR_PHP_ROOT:-$HOME/frankenphp}"
-php=$(awk -F'\t' -v n="$name" '$1==n {print $4; exit}' "$IGOR_HOME/sites.tsv")
-if [ -z "$php" ]; then
+IFS=$'\t' read -r _ port type php dir _ < <(awk -F'\t' -v n="$name" '$1==n {print; exit}' "$IGOR_HOME/sites.tsv")
+if [ -z "${php:-}" ]; then
     echo "igor-site: site '$name' not found in $IGOR_HOME/sites.tsv" >&2
     exit 1
 fi
 bin="$PHP_ROOT/php$php/bin"
-export PATH="$bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH="$bin:$HOME/.nvm/current/bin:$HOME/.volta/bin:$HOME/.fnm/current/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+if [ "$type" = "octane" ]; then
+    admin_port=$((port + 1000))
+    export FRANKENPHP_BINARY="$bin/frankenphp"
+    export OCTANE_HTTPS=true
+    cd "$dir"
+    exec "$bin/php" artisan octane:frankenphp \
+        --host=127.0.0.1 \
+        --port="$port" \
+        --admin-port="$admin_port"
+fi
 exec "$bin/frankenphp" run --config "$IGOR_HOME/backends/$name.Caddyfile" --adapter caddyfile
 `
 	if existing, err := os.ReadFile(file); err != nil || string(existing) != content {

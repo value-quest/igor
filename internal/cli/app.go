@@ -115,7 +115,7 @@ func (a *App) Control(action, name string) error {
 	}
 
 	e, _ := a.Registry.Get(name)
-	if action != "stop" && e != nil && e.Type == "php" {
+	if action != "stop" && e != nil && e.IsPHPSite() {
 		changed, err := a.Caddy.WriteSite(*e)
 		if err != nil {
 			return err
@@ -369,6 +369,7 @@ func (a *App) RootCmd() *cobra.Command {
 		a.cmdSetup(),
 		a.cmdAdd(),
 		a.cmdProxy(),
+		a.cmdOctane(),
 		a.cmdService(),
 		a.cmdRm(),
 		a.cmdWorkers(),
@@ -398,9 +399,11 @@ func (a *App) renderUsage() {
 	fmt.Fprintf(a.UI.Out, `Usage: igor <command> [args]
 
   setup                     one-time: dnsmasq for *.%s, front proxy, local CA
-  add <name> [--php 8.x] [--port N] [--docroot DIR]
+  add <name> [--php 8.x] [--port N] [--docroot DIR] [--octane|--no-octane]
                             serve the current project as https://<name>.%s
-                            (e.g. 'igor add portal.valuequest')
+                            (e.g. 'igor add app'); auto-detects
+                            Laravel Octane (runs FrankenPHP with --watch)
+  octane [<name>] [--off]   enable or disable Laravel Octane (--watch) for a site
   proxy <name> <port>       route https://<name>.%s to a service you run
                             yourself (Reverb, Mailpit UI, Vite, ...)
   service add <name> [--route PORT] [--env KEY=VALUE]... -- <command...>

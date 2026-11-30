@@ -513,3 +513,76 @@ func TestBranchChangeSyncsComposerAndNpm(t *testing.T) {
 		t.Fatalf("expected no runs during rebase, got: %v", ranCmds)
 	}
 }
+
+func TestOctaneAddAndToggle(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupCaddy()
+	proj := env.makeProject("fastapp")
+	_ = os.WriteFile(filepath.Join(proj, "artisan"), []byte("#!/usr/bin/env php\n"), 0o755)
+	_ = os.WriteFile(filepath.Join(proj, "composer.json"), []byte(`{"require":{"laravel/octane":"^2.0"}}`), 0o644)
+	_ = os.MkdirAll(filepath.Join(proj, "node_modules", "chokidar"), 0o755)
+
+	origWd, _ := os.Getwd()
+	t.Cleanup(func() { _ = os.Chdir(origWd) })
+	_ = os.Chdir(proj)
+
+	env.fake.handler = func(name string, args []string) runner.Result {
+		if name == "lsof" || (name == "launchctl" && len(args) > 0 && args[0] == "print") || name == "which" {
+			return runner.Result{ExitCode: 1}
+		}
+		return runner.Result{}
+	}
+
+	// 1. Auto-detects Octane from composer.json + artisan
+	out, err := env.run("add", "fastapp", "--php", "8.4")
+	if err != nil {
+		t.Fatalf("add octane failed: %v\n%s", err, out)
+	}
+	e, _ := env.app.Registry.Get("fastapp")
+	if e == nil || e.Type != "octane" {
+		t.Fatalf("expected type=octane, got %+v", e)
+	}
+	if !strings.Contains(out, "Octane --watch") {
+		t.Fatalf("expected Octane note in add output:\n%s", out)
+	}
+
+	// Verify igor-site wrapper supports octane:frankenphp with --admin-port (watching handled by igor watch)
+	siteRunner, _ := os.ReadFile(filepath.Join(env.cfg.ShimDir, "igor-site"))
+	for _, want := range []string{"octane:frankenphp", "--admin-port=", "OCTANE_HTTPS=true", "FRANKENPHP_BINARY="} {
+		if !strings.Contains(string(siteRunner), want) {
+			t.Fatalf("igor-site missing %q:\n%s", want, string(siteRunner))
+		}
+	}
+
+	// 2. list and status show octane mode and admin port
+	out, err = env.run("list")
+	if err != nil || !strings.Contains(out, "8.4 (octane)") {
+		t.Fatalf("expected '8.4 (octane)' in list:\n%s", out)
+	}
+	out, err = env.run("status", "fastapp")
+	if err != nil || !strings.Contains(out, "watching for file changes") || !strings.Contains(out, "http://127.0.0.1:9101") {
+		t.Fatalf("unexpected status output:\n%s", out)
+	}
+
+	// 3. Toggling Octane off & back on does NOT rewrite site plist
+	beforePlist, _ := os.ReadFile(env.cfg.PlistPath("fastapp"))
+	if out, err := env.run("octane", "fastapp", "--off"); err != nil {
+		t.Fatalf("octane --off failed: %v\n%s", err, out)
+	}
+	e, _ = env.app.Registry.Get("fastapp")
+	if e == nil || e.Type != "php" {
+		t.Fatalf("expected type=php after --off, got %+v", e)
+	}
+	afterPlist, _ := os.ReadFile(env.cfg.PlistPath("fastapp"))
+	if string(beforePlist) != string(afterPlist) {
+		t.Fatalf("site plist should not change when toggling Octane")
+	}
+
+	if out, err := env.run("octane", "fastapp"); err != nil {
+		t.Fatalf("octane enable failed: %v\n%s", err, out)
+	}
+	e, _ = env.app.Registry.Get("fastapp")
+	if e == nil || e.Type != "octane" {
+		t.Fatalf("expected type=octane after re-enable, got %+v", e)
+	}
+}

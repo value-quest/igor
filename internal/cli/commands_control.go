@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -201,7 +202,7 @@ func (a *App) runList() error {
 			ports[e.Port] = true
 		} else {
 			agents = append(agents, e.Name)
-			if e.Type == "php" {
+			if e.IsPHPSite() {
 				ws := a.Workers.SiteWorkers(e.Name)
 				workersBySite[e.Name] = ws
 				agents = append(agents, ws...)
@@ -259,6 +260,9 @@ func (a *App) runList() error {
 			}
 		default:
 			phpCol = e.PHP
+			if e.IsOctane() {
+				phpCol = e.PHP + " (octane)"
+			}
 			if agentState[e.Name] {
 				state = "running"
 			} else {
@@ -272,7 +276,7 @@ func (a *App) runList() error {
 		}
 
 		rows = append(rows, []string{e.Name, e.Port, phpCol, state, dirCol})
-		if e.Type == "php" {
+		if e.IsPHPSite() {
 			for _, w := range workersBySite[e.Name] {
 				short := w[strings.Index(w, "@")+1:]
 				wState := "stopped"
@@ -420,12 +424,18 @@ func (a *App) cmdInfo() *cobra.Command {
 				fmt.Sprintf("Browser:   https://%s.%s", name, a.Cfg.TLD),
 				fmt.Sprintf("Internal:  http://127.0.0.1:%s     (server-to-server, no TLS)", entry.Port),
 			}
-			if entry.Type == "php" {
+			if entry.IsPHPSite() {
 				phpLine := entry.PHP
 				if patch := a.Runtimes.InstalledPHPPatch(entry.PHP); patch != "" {
 					phpLine = fmt.Sprintf("%s (%s)", entry.PHP, patch)
 				}
 				lines = append(lines, "PHP:       "+phpLine)
+				if entry.IsOctane() {
+					lines = append(lines, "Mode:      octane (watching for file changes via igor watch)")
+					if p, err := strconv.Atoi(entry.Port); err == nil {
+						lines = append(lines, fmt.Sprintf("Admin:     http://127.0.0.1:%d", p+1000))
+					}
+				}
 			}
 			lines = append(lines,
 				"",
@@ -548,7 +558,7 @@ func (a *App) runRefresh(only string, force bool) error {
 	}
 	for _, e := range entries {
 		switch e.Type {
-		case "php":
+		case "php", "octane":
 			if err := a.RefreshSite(e.Name, force); err != nil {
 				return err
 			}

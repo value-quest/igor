@@ -19,6 +19,14 @@ type Entry struct {
 	Docroot string
 }
 
+func (e Entry) IsPHPSite() bool {
+	return e.Type == "php" || e.Type == "octane"
+}
+
+func (e Entry) IsOctane() bool {
+	return e.Type == "octane"
+}
+
 func (e Entry) EffectiveDocroot() string {
 	if e.Docroot == "" {
 		return "public"
@@ -106,7 +114,8 @@ func (s *Store) FindByDir(dir, typ string) (*Entry, error) {
 		return nil, err
 	}
 	for _, e := range all {
-		if e.Dir == dir && (typ == "" || e.Type == typ) {
+		matchType := typ == "" || e.Type == typ || (typ == "php" && e.IsPHPSite())
+		if e.Dir == dir && matchType {
 			cp := e
 			return &cp, nil
 		}
@@ -121,7 +130,7 @@ func (s *Store) SitesUsingPHP(version string) ([]Entry, error) {
 	}
 	var out []Entry
 	for _, e := range all {
-		if e.Type == "php" && e.PHP == version {
+		if e.IsPHPSite() && e.PHP == version {
 			out = append(out, e)
 		}
 	}
@@ -135,7 +144,7 @@ func (s *Store) RunnableNames() ([]string, error) {
 	}
 	var names []string
 	for _, e := range all {
-		if e.Type == "php" || e.Type == "service" {
+		if e.IsPHPSite() || e.Type == "service" {
 			names = append(names, e.Name)
 		}
 	}
@@ -150,7 +159,7 @@ func (s *Store) RequirePHPSite(name string) (*Entry, error) {
 	if e == nil {
 		return nil, fmt.Errorf("no site '%s'", name)
 	}
-	if e.Type != "php" {
+	if !e.IsPHPSite() {
 		return nil, fmt.Errorf("'%s' is a proxy route - start that service yourself", name)
 	}
 	return e, nil
@@ -163,7 +172,7 @@ func (s *Store) NextPort() (int, error) {
 	}
 	maxPort := config.FirstPort - 1
 	for _, e := range all {
-		if e.Type == "php" {
+		if e.IsPHPSite() {
 			if p, err := strconv.Atoi(e.Port); err == nil && p > maxPort {
 				maxPort = p
 			}
@@ -204,6 +213,19 @@ func (s *Store) UpdatePHP(name, php string) error {
 	for i := range all {
 		if all[i].Name == name {
 			all[i].PHP = php
+		}
+	}
+	return s.save(all)
+}
+
+func (s *Store) UpdateType(name, typ string) error {
+	all, err := s.All()
+	if err != nil {
+		return err
+	}
+	for i := range all {
+		if all[i].Name == name {
+			all[i].Type = typ
 		}
 	}
 	return s.save(all)

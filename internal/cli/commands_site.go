@@ -10,6 +10,7 @@ import (
 
 	"github.com/charmbracelet/huh"
 	"github.com/spf13/cobra"
+	"github.com/value-quest/igor/internal/caddy"
 	"github.com/value-quest/igor/internal/config"
 	"github.com/value-quest/igor/internal/launchd"
 	"github.com/value-quest/igor/internal/notify"
@@ -147,6 +148,7 @@ func (a *App) cmdSetup() *cobra.Command {
 
 func (a *App) cmdAdd() *cobra.Command {
 	var phpFlag, portFlag, docrootFlag string
+	var octaneFlag, noOctaneFlag bool
 	cmd := &cobra.Command{
 		Use:   "add [<name>]",
 		Short: "Serve the current project as https://<name>.test",
@@ -263,10 +265,23 @@ func (a *App) cmdAdd() *cobra.Command {
 				}
 			}
 
+			siteType := "php"
+			octaneNote := ""
+			switch {
+			case octaneFlag && noOctaneFlag:
+				return fmt.Errorf("cannot pass both --octane and --no-octane")
+			case octaneFlag:
+				siteType = "octane"
+				octaneNote = ", Octane --watch"
+			case !noOctaneFlag && caddy.HasLaravelOctane(dir):
+				siteType = "octane"
+				octaneNote = ", Octane --watch (auto-detected)"
+			}
+
 			entry := registry.Entry{
 				Name:    name,
 				Port:    strconv.Itoa(port),
-				Type:    "php",
+				Type:    siteType,
 				PHP:     php,
 				Dir:     dir,
 				Docroot: docroot,
@@ -303,7 +318,7 @@ func (a *App) cmdAdd() *cobra.Command {
 			}
 
 			a.UI.Callout(fmt.Sprintf("https://%s.%s", name, a.Cfg.TLD), []string{
-				fmt.Sprintf("https://%s.%s  ->  http://127.0.0.1:%d  (PHP %s from %s, serving %s/)", name, a.Cfg.TLD, port, php, from, docroot),
+				fmt.Sprintf("https://%s.%s  ->  http://127.0.0.1:%d  (PHP %s from %s, serving %s/%s)", name, a.Cfg.TLD, port, php, from, docroot, octaneNote),
 				"Pinned in .php-version - add .php-version and .envrc to git if the team should share it.",
 			}, false)
 			return nil
@@ -313,6 +328,82 @@ func (a *App) cmdAdd() *cobra.Command {
 	cmd.Flags().StringVar(&phpFlag, "php", "", "PHP version (e.g. 8.4 or 8.5)")
 	cmd.Flags().StringVar(&portFlag, "port", "", "Internal backend port")
 	cmd.Flags().StringVar(&docrootFlag, "docroot", "", "Document root relative to project root")
+	cmd.Flags().BoolVar(&octaneFlag, "octane", false, "Run with Laravel Octane (FrankenPHP worker mode with --watch)")
+	cmd.Flags().BoolVar(&noOctaneFlag, "no-octane", false, "Disable Octane auto-detection (use classic FrankenPHP)")
+	return cmd
+}
+
+func (a *App) cmdOctane() *cobra.Command {
+	var offFlag bool
+	cmd := &cobra.Command{
+		Use:   "octane [<name>]",
+		Short: "Enable or disable Laravel Octane (FrankenPHP with --watch) for a site",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := ""
+			if len(args) > 0 {
+				name = config.StripTLD(args[0], a.Cfg.TLD)
+			}
+			if name == "" && a.UI.Interactive {
+				all, _ := a.Registry.All()
+				var opts []huh.Option[string]
+				for _, e := range all {
+					if e.IsPHPSite() {
+						label := fmt.Sprintf("%s (PHP %s)", e.Name, e.PHP)
+						if e.IsOctane() {
+							label = fmt.Sprintf("%s (PHP %s, octane)", e.Name, e.PHP)
+						}
+						opts = append(opts, huh.NewOption(label, e.Name))
+					}
+				}
+				if len(opts) > 0 {
+					var err error
+					name, err = a.UI.Select("Which site?", opts)
+					if err != nil {
+						return fmt.Errorf("cancelled")
+					}
+				}
+			}
+
+			entry, err := a.Registry.RequirePHPSite(name)
+			if err != nil {
+				return err
+			}
+
+			wantType := "octane"
+			if offFlag {
+				wantType = "php"
+			}
+			if entry.Type == wantType {
+				if wantType == "octane" {
+					a.UI.Info(name + " already uses Octane")
+				} else {
+					a.UI.Info(name + " already uses classic FrankenPHP")
+				}
+				return nil
+			}
+
+			if err := a.Registry.UpdateType(name, wantType); err != nil {
+				return err
+			}
+			entry.Type = wantType
+			if _, err := a.Caddy.WriteSite(*entry); err != nil {
+				return err
+			}
+			if bounced, err := a.Launchd.Bounce(name, false, true); err != nil {
+				return err
+			} else if bounced {
+				a.UI.Note("  restarted " + name)
+			}
+
+			if wantType == "octane" {
+				a.UI.Info(fmt.Sprintf("%s now runs with Laravel Octane (watched by igor watch)", name))
+			} else {
+				a.UI.Info(fmt.Sprintf("%s switched back to classic FrankenPHP", name))
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&offFlag, "off", false, "Disable Octane and switch back to classic FrankenPHP")
 	return cmd
 }
 
