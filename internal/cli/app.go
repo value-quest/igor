@@ -130,6 +130,9 @@ func (a *App) Control(action, name string) error {
 	for _, agent := range list {
 		switch action {
 		case "stop":
+			if e != nil && e.IsOctane() && agent == name {
+				caddy.StopOctaneServer(e.Port)
+			}
 			if err := a.Launchd.Disable(agent); err != nil {
 				return err
 			}
@@ -138,6 +141,9 @@ func (a *App) Control(action, name string) error {
 				return err
 			}
 		case "restart":
+			if e != nil && e.IsOctane() && agent == name {
+				caddy.StopOctaneServer(e.Port)
+			}
 			if err := a.Launchd.Stop(agent); err != nil {
 				return err
 			}
@@ -194,6 +200,9 @@ func (a *App) RefreshSite(name string, force bool) error {
 	}
 	if err := a.Caddy.WriteRoute(name, entry.Port); err != nil {
 		return err
+	}
+	if entry.IsOctane() && (siteChanged || phpChanged || force) {
+		caddy.StopOctaneServer(entry.Port)
 	}
 	if bounced, err := a.Launchd.Bounce(name, siteChanged || phpChanged, force); err != nil {
 		return err
@@ -323,6 +332,9 @@ func (a *App) runBranchSync(name string, entry registry.Entry, oldBr, newBr stri
 	}
 
 	// Restart the site and any running workers (queue, reverb, schedule, ...) so they pick up new vendor/ & code
+	if entry.IsOctane() {
+		caddy.StopOctaneServer(entry.Port)
+	}
 	if bounced, err := a.Launchd.Bounce(name, false, true); err == nil && bounced {
 		a.UI.Note("  restarted " + name)
 	}

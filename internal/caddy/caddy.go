@@ -178,6 +178,21 @@ func ReloadOctaneWorkers(port string) error {
 	return nil
 }
 
+// StopOctaneServer asks an Octane site's FrankenPHP admin API to shut down cleanly,
+// preventing orphaned frankenphp child processes from holding the port after launchd stops php.
+func StopOctaneServer(port string) {
+	p, err := strconv.Atoi(port)
+	if err != nil {
+		return
+	}
+	stopURL := fmt.Sprintf("http://127.0.0.1:%d/stop", p+1000)
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Post(stopURL, "", nil)
+	if err == nil {
+		resp.Body.Close()
+	}
+}
+
 func (m *Manager) WriteSiteRunner() (string, error) {
 	if err := m.cfg.EnsureDir(m.cfg.ShimDir); err != nil {
 		return "", err
@@ -198,6 +213,13 @@ bin="$PHP_ROOT/php$php/bin"
 export PATH="$bin:$HOME/.nvm/current/bin:$HOME/.volta/bin:$HOME/.fnm/current/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 if [ "$type" = "octane" ]; then
     admin_port=$((port + 1000))
+    # Clean up any orphaned frankenphp child still holding this site's admin port
+    if curl -sf --max-time 1 -X POST "http://127.0.0.1:$admin_port/stop" >/dev/null 2>&1; then
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            curl -sf --max-time 1 "http://127.0.0.1:$admin_port/config/" >/dev/null 2>&1 || break
+            sleep 0.2
+        done
+    fi
     export FRANKENPHP_BINARY="$bin/frankenphp"
     export OCTANE_HTTPS=true
     cd "$dir"
