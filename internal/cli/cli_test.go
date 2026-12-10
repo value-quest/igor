@@ -102,9 +102,7 @@ func newTestEnv(t *testing.T) *testEnv {
 func (e *testEnv) run(args ...string) (string, error) {
 	e.out.Reset()
 	e.errOut.Reset()
-	root := e.app.RootCmd()
-	root.SetArgs(args)
-	err := root.Execute()
+	err := e.app.ExecuteArgs(args)
 	return e.out.String() + e.errOut.String(), err
 }
 
@@ -584,5 +582,111 @@ func TestOctaneAddAndToggle(t *testing.T) {
 	e, _ = env.app.Registry.Get("fastapp")
 	if e == nil || e.Type != "octane" {
 		t.Fatalf("expected type=octane after re-enable, got %+v", e)
+	}
+}
+
+func TestNormalizeArgs(t *testing.T) {
+	cases := []struct {
+		in   []string
+		want []string
+	}{
+		{[]string{"portal.valuequest:queue", "restart"}, []string{"restart", "portal.valuequest:queue"}},
+		{[]string{"portal.valuequest:queue", "start"}, []string{"start", "portal.valuequest:queue"}},
+		{[]string{"portal.valuequest:queue", "stop"}, []string{"stop", "portal.valuequest:queue"}},
+		{[]string{"portal.valuequest:queue", "logs", "--clear"}, []string{"logs", "portal.valuequest:queue", "--clear"}},
+		{[]string{"portal.valuequest", "refresh", "--restart"}, []string{"refresh", "portal.valuequest", "--restart"}},
+		{[]string{"portal.valuequest", "octane", "--off"}, []string{"octane", "portal.valuequest", "--off"}},
+		{[]string{"portal.valuequest", "info"}, []string{"info", "portal.valuequest"}},
+		{[]string{"portal.valuequest", "status"}, []string{"status", "portal.valuequest"}},
+		{[]string{"portal.valuequest", "workers"}, []string{"workers", "portal.valuequest"}},
+		{[]string{"portal.valuequest", "rm"}, []string{"rm", "portal.valuequest"}},
+		{[]string{"proxy", "logs"}, []string{"logs", "proxy"}},
+		{[]string{"proxy", "logs", "--clear"}, []string{"logs", "proxy", "--clear"}},
+		{[]string{"proxy", "logs", "8080"}, []string{"proxy", "logs", "8080"}},
+		// Backwards-compatible command-first forms stay unchanged
+		{[]string{"restart", "portal.valuequest:queue"}, []string{"restart", "portal.valuequest:queue"}},
+		{[]string{"logs", "--clear", "portal.valuequest:queue"}, []string{"logs", "--clear", "portal.valuequest:queue"}},
+		{[]string{"start"}, []string{"start"}},
+		{[]string{"--version"}, []string{"--version"}},
+		{[]string{"help", "start"}, []string{"help", "start"}},
+	}
+
+	for _, tc := range cases {
+		got := cli.NormalizeArgs(tc.in)
+		if strings.Join(got, "\x00") != strings.Join(tc.want, "\x00") {
+			t.Errorf("NormalizeArgs(%v) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestTargetFirstCommandsEndToEnd(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupCaddy()
+	proj := env.makeProject("portal")
+	_ = os.WriteFile(filepath.Join(proj, "Procfile.dev"), []byte("queue: php artisan queue:listen\n"), 0o644)
+
+	origWd, _ := os.Getwd()
+	t.Cleanup(func() { _ = os.Chdir(origWd) })
+	_ = os.Chdir(proj)
+
+	env.fake.handler = func(name string, args []string) runner.Result {
+		if name == "lsof" || (name == "launchctl" && len(args) > 0 && args[0] == "print") || name == "which" {
+			return runner.Result{ExitCode: 1}
+		}
+		return runner.Result{}
+	}
+
+	if out, err := env.run("add", "portal.valuequest", "--php", "8.4"); err != nil {
+		t.Fatalf("add failed: %v\n%s", err, out)
+	}
+
+	// Worker control: start, restart, stop
+	for _, action := range []string{"start", "restart", "stop"} {
+		out, err := env.run("portal.valuequest:queue", action)
+		if err != nil {
+			t.Fatalf("portal.valuequest:queue %s failed: %v\n%s", action, err, out)
+		}
+		if !strings.Contains(out, "portal.valuequest:queue") {
+			t.Fatalf("expected worker name in output for %s:\n%s", action, out)
+		}
+	}
+
+	// Logs --clear on worker and proxy
+	workerLog := env.cfg.LogPath(env.cfg.AgentName("portal.valuequest:queue"))
+	_ = os.WriteFile(workerLog, []byte("hello\n"), 0o644)
+	if out, err := env.run("portal.valuequest:queue", "logs", "--clear"); err != nil {
+		t.Fatalf("worker logs --clear failed: %v\n%s", err, out)
+	}
+	if raw, _ := os.ReadFile(workerLog); len(raw) != 0 {
+		t.Fatalf("expected worker log cleared, got %q", string(raw))
+	}
+
+	proxyLog := env.cfg.LogPath("proxy")
+	_ = os.WriteFile(proxyLog, []byte("proxy\n"), 0o644)
+	if out, err := env.run("proxy", "logs", "--clear"); err != nil {
+		t.Fatalf("proxy logs --clear failed: %v\n%s", err, out)
+	}
+	if raw, _ := os.ReadFile(proxyLog); len(raw) != 0 {
+		t.Fatalf("expected proxy log cleared, got %q", string(raw))
+	}
+
+	// Info, status, refresh, workers, rm
+	for _, action := range []string{"info", "status"} {
+		out, err := env.run("portal.valuequest", action)
+		if err != nil || !strings.Contains(out, "https://portal.valuequest.test") {
+			t.Fatalf("portal.valuequest %s failed: %v\n%s", action, err, out)
+		}
+	}
+	if out, err := env.run("portal.valuequest", "refresh"); err != nil {
+		t.Fatalf("portal.valuequest refresh failed: %v\n%s", err, out)
+	}
+	if out, err := env.run("portal.valuequest", "workers"); err != nil {
+		t.Fatalf("portal.valuequest workers failed: %v\n%s", err, out)
+	}
+	if out, err := env.run("portal.valuequest", "rm"); err != nil {
+		t.Fatalf("portal.valuequest rm failed: %v\n%s", err, out)
+	}
+	if got, _ := env.app.Registry.Get("portal.valuequest"); got != nil {
+		t.Fatalf("expected portal.valuequest removed")
 	}
 }

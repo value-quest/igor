@@ -183,7 +183,7 @@ func (a *App) cmdAdd() *cobra.Command {
 				return fmt.Errorf("run 'igor setup' first")
 			}
 			if existing, _ := a.Registry.Get(name); existing != nil {
-				return fmt.Errorf("'%s' already exists (igor rm %s)", name, name)
+				return fmt.Errorf("'%s' already exists (igor %s rm)", name, name)
 			}
 
 			docroot := docrootFlag
@@ -490,7 +490,7 @@ func (a *App) cmdService() *cobra.Command {
 			}
 
 			if existing, _ := a.Registry.Get(name); existing != nil && existing.Type != "service" {
-				return fmt.Errorf("'%s' already exists as a %s (igor rm %s)", name, existing.Type, name)
+				return fmt.Errorf("'%s' already exists as a %s (igor %s rm)", name, existing.Type, name)
 			}
 
 			exe := cmdArgs[0]
@@ -553,7 +553,7 @@ func (a *App) cmdService() *cobra.Command {
 
 			lines := []string{
 				fmt.Sprintf("%s: %s", name, strings.Join(progArgs, " ")),
-				fmt.Sprintf("  data: %s   log: igor logs %s", dataDir, name),
+				fmt.Sprintf("  data: %s   log: igor %s logs", dataDir, name),
 			}
 			if route != "-" {
 				lines = append(lines, fmt.Sprintf("  https://%s.%s  ->  http://127.0.0.1:%s", name, a.Cfg.TLD, route))
@@ -663,7 +663,7 @@ func (a *App) cmdWorkers() *cobra.Command {
 				}
 			}
 			if site == "" {
-				return fmt.Errorf("this folder is not an igor site - run 'igor add <name>' first, or 'igor workers <name>'")
+				return fmt.Errorf("this folder is not an igor site - run 'igor add <name>' first, or 'igor <name> workers'")
 			}
 
 			entry, err := a.Registry.RequirePHPSite(site)

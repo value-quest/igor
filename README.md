@@ -136,18 +136,18 @@ cd ~/Code/blog   && igor add blog --docroot .   # WordPress: serve the project f
 igor proxy reverb 8080                    # route to a service you run yourself
 igor service add redis -- redis-server    # background service, see below
 igor list
-igor stop portal / start portal / logs portal
+igor portal stop / portal start / portal logs
 igor stop / igor start                    # everything, e.g. to switch to Herd and back
 git checkout dev                          # .php-version / Procfile.dev changed: the watcher switches the site
-igor logs portal:watch                    # what the watcher did
+igor portal:watch logs                    # what the watcher did
 igor workers                              # sync Procfile.dev workers by hand
-igor refresh portal                       # same as the watcher, by hand
+igor portal refresh                       # same as the watcher, by hand
 igor refresh                              # regenerate everything, restart what changed
-igor info sso                             # internal URL + .env hints
+igor sso info                             # internal URL + .env hints
 igor doctor                               # check dnsmasq, resolver, proxy, Herd, runtimes & sites
 ```
 
-`add` serves `public/` if the project has one (Laravel, Symfony, Slim, ...) and the project folder itself otherwise. For anything else, pass `--docroot` with a folder inside the project, e.g. `--docroot web`. Requests for files that don't exist go to the document root's `index.php`, which is what front controllers and WordPress permalinks need. To change the document root, run `igor rm <name>` and add the site again.
+`add` serves `public/` if the project has one (Laravel, Symfony, Slim, ...) and the project folder itself otherwise. For anything else, pass `--docroot` with a folder inside the project, e.g. `--docroot web`. Requests for files that don't exist go to the document root's `index.php`, which is what front controllers and WordPress permalinks need. To change the document root, run `igor <name> rm` and add the site again.
 
 `add` picks the PHP version from, in this order: `--php 8.x`, the project's `.php-version`, `config.platform.php` in `composer.json`, else the newest installed version. It prints where the version came from. It writes the result to `.php-version` and adds an `.envrc`. Inside the project, `php`, `composer` and `frankenphp` then come from the shared runtime, and that includes Claude Code when you start it there.
 
@@ -163,7 +163,7 @@ echo 8.5 > .php-version                   # or: git checkout a branch with anoth
                                           # a moment later: "portal now runs PHP 8.5 (was 8.4)"
 ```
 
-Each site has a watcher that runs `igor refresh <site>` whenever the project's `.php-version`, `composer.json` or `Procfile.dev` changes. That covers editing the file, `git checkout`, `git pull` and rebases, so branches can pin different versions (e.g. `dev` on 8.5, `prod` on 8.4). Each branch should commit its own `.php-version`. A branch without one falls back to `config.platform.php` in its `composer.json`. If neither is there, the site stays on its current version and the notification says so. The fallback doesn't create a `.php-version`. The refresh rewrites the site's FrankenPHP config and LaunchAgent and those of its workers, restarts the ones that run, and shows a macOS notification. `igor logs <site>:watch` shows what the watcher did. `igor refresh <site>` does the same by hand.
+Each site has a watcher that runs `igor <site> refresh` whenever the project's `.php-version`, `composer.json` or `Procfile.dev` changes. That covers editing the file, `git checkout`, `git pull` and rebases, so branches can pin different versions (e.g. `dev` on 8.5, `prod` on 8.4). Each branch should commit its own `.php-version`. A branch without one falls back to `config.platform.php` in its `composer.json`. If neither is there, the site stays on its current version and the notification says so. The fallback doesn't create a `.php-version`. The refresh rewrites the site's FrankenPHP config and LaunchAgent and those of its workers, restarts the ones that run, and shows a macOS notification. `igor <site>:watch logs` shows what the watcher did. `igor <site> refresh` does the same by hand.
 
 On the command line, the switch takes effect right away. Inside the project, direnv puts the new runtime on PATH (it may ask for `direnv allow` once). The `php` command from `~/.igor/bin` reads `.php-version` (or `composer.json`'s `config.platform.php`) from the current folder upwards as well. direnv's `.envrc` only reads `.php-version`.
 
@@ -187,10 +187,10 @@ Each worker is a LaunchAgent, like the site itself. It starts at login and resta
 
 ```bash
 igor list                       # workers appear under their site
-igor logs portal:reverb         # ~/.igor/logs/portal@reverb.log
-igor restart portal:queue       # one worker
-igor restart portal             # the site and all its workers
-igor stop portal                # same for stop/start
+igor portal:reverb logs         # ~/.igor/logs/portal@reverb.log
+igor portal:queue restart       # one worker
+igor portal restart             # the site and all its workers
+igor portal stop                # same for stop/start
 ```
 
 Locally, prefer `queue:listen` over `queue:work`: it picks up code changes without a restart. Only list commands that keep running. A command that exits is started again every 10 seconds.
@@ -213,7 +213,7 @@ igor service add s3 --route 9001 --env MINIO_ROOT_USER=admin --env MINIO_ROOT_PA
 - `--env KEY=VALUE` sets environment variables. You can repeat it.
 - Commands without a path are looked up in Homebrew first. Silo has no formula: download the macOS binary from its GitHub releases and pass its full path. Check its arguments by hand once first; the line above assumes it works like MinIO.
 - To change a command, run `igor service add` again with the same name. igor restarts the service only if something changed.
-- `igor start|stop|restart|logs|info <name>` work as for sites. `igor rm <name>` removes the service and keeps its data.
+- `igor <name> start|stop|restart|logs|info` work as for sites. `igor <name> rm` removes the service and keeps its data.
 
 Apps connect directly, without the proxy:
 

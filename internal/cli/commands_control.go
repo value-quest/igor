@@ -147,7 +147,7 @@ func (a *App) cmdRestart() *cobra.Command {
 			if name == "" {
 				names, _ := a.Registry.RunnableNames()
 				if !a.UI.Interactive || len(names) == 0 {
-					return fmt.Errorf("usage: igor restart <name>")
+					return fmt.Errorf("usage: igor <name> restart")
 				}
 				var opts []huh.Option[string]
 				for _, n := range names {
@@ -331,7 +331,7 @@ func (a *App) cmdLogs() *cobra.Command {
 
 			if name == "" {
 				if !a.UI.Interactive {
-					return fmt.Errorf("usage: igor logs <name|proxy>  or  igor logs --clear [<name>]")
+					return fmt.Errorf("usage: igor <name|proxy> logs  or  igor [<name>] logs --clear")
 				}
 				files, _ := filepath.Glob(filepath.Join(a.Cfg.LogsDir, "*.log"))
 				if len(files) == 0 {

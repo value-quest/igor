@@ -163,7 +163,7 @@ func (a *App) RefreshSite(name string, force bool) error {
 	a.UI.Info(name)
 
 	if info, err := os.Stat(entry.Dir); err != nil || !info.IsDir() {
-		a.UI.Warn(fmt.Sprintf("  %s is gone - skipped (igor rm %s)", entry.Dir, name))
+		a.UI.Warn(fmt.Sprintf("  %s is gone - skipped (igor %s rm)", entry.Dir, name))
 		return nil
 	}
 
@@ -345,7 +345,7 @@ func (a *App) runBranchSync(name string, entry registry.Entry, oldBr, newBr stri
 	}
 
 	if len(failed) > 0 {
-		a.Notify(fmt.Sprintf("%s (%s): %s failed - see 'igor logs %s:watch'", name, newBr, strings.Join(failed, ", "), name))
+		a.Notify(fmt.Sprintf("%s (%s): %s failed - see 'igor %s:watch logs'", name, newBr, strings.Join(failed, ", "), name))
 	} else if len(ran) > 0 {
 		a.Notify(fmt.Sprintf("%s (%s): done (%s)", name, newBr, strings.Join(ran, ", ")))
 	}
@@ -409,13 +409,13 @@ func (a *App) renderUsage() {
 	tld := a.Cfg.TLD
 	home := a.Cfg.IgorHome
 	fmt.Fprintf(a.UI.Out, `Usage: igor <command> [args]
+       igor <name> <action> [flags]
 
   setup                     one-time: dnsmasq for *.%s, front proxy, local CA
   add <name> [--php 8.x] [--port N] [--docroot DIR] [--octane|--no-octane]
                             serve the current project as https://<name>.%s
                             (e.g. 'igor add app'); auto-detects
                             Laravel Octane (runs FrankenPHP with --watch)
-  octane [<name>] [--off]   enable or disable Laravel Octane (--watch) for a site
   proxy <name> <port>       route https://<name>.%s to a service you run
                             yourself (Reverb, Mailpit UI, Vite, ...)
   service add <name> [--route PORT] [--env KEY=VALUE]... -- <command...>
@@ -423,20 +423,22 @@ func (a *App) renderUsage() {
                             in %s/data/<name>; --route PORT also serves
                             its web UI as https://<name>.%s. Run it again to
                             change the command.
-  rm <name>                 remove a site, service or route (project files and
-                            service data are not touched)
-  workers [<name>]          start the site's Procfile.dev processes (reverb,
-                            queue, ...) and keep them running; rerun after
-                            editing Procfile.dev
-  start|stop|restart <name> control a site and its workers, or a service
+  <name> start|stop|restart control a site and its workers, or a service
                             (<name>:<worker> for a single worker); stopped
                             stays stopped after a restart of the Mac
+  <name> logs [--clear]     follow or clear a log (<name>:<worker>, or "proxy")
+  <name> info|status        URLs, PHP version and .env hints for internal access
+  <name> refresh [--restart]
+                            regenerate configs for a site and restart what changed
+  <name> workers            sync and start the site's Procfile.dev processes
+                            (reverb, queue, ...); rerun after editing Procfile.dev
+  <name> octane [--off]     enable or disable Laravel Octane (--watch) for a site
+  <name> rm                 remove a site, service or route (project files and
+                            service data are not touched)
   start | stop              everything: proxy, sites, workers and services
                             (e.g. to switch to Herd and back)
   list                      all sites, workers, services and routes with state
-  logs <name>               follow a log (<name>:<worker>, or "proxy")
-  logs --clear [<name>]     empty one log, or all of them
-  info|status [<name>]      URLs, PHP version and .env hints for internal access
+  logs --clear              empty all logs
   reload                    reload the front proxy config
   install [--check] [--force]
                             install the FrankenPHP suite (every PHP version in
@@ -445,8 +447,7 @@ func (a *App) renderUsage() {
                             install the latest suite release, then restart
                             everything on the new binaries
   uninstall <8.x> [--yes]   remove a PHP runtime the suite no longer ships
-  refresh [<name>] [--restart]
-                            regenerate all configs (PHP from each .php-version,
+  refresh [--restart]       regenerate all configs (PHP from each .php-version,
                             Procfile.dev workers, routes, newest PHP for the
                             proxy) and restart what changed; --restart
                             restarts everything running (after a PHP update)
@@ -460,9 +461,85 @@ func (a *App) renderUsage() {
 `, tld, tld, tld, home, tld, home)
 }
 
+var topLevelCommands = map[string]bool{
+	"setup":            true,
+	"add":              true,
+	"proxy":            true,
+	"octane":           true,
+	"service":          true,
+	"rm":               true,
+	"workers":          true,
+	"start":            true,
+	"stop":             true,
+	"restart":          true,
+	"list":             true,
+	"ls":               true,
+	"logs":             true,
+	"info":             true,
+	"status":           true,
+	"reload":           true,
+	"install":          true,
+	"update":           true,
+	"uninstall":        true,
+	"refresh":          true,
+	"shims":            true,
+	"doctor":           true,
+	"self-update":      true,
+	"watch":            true,
+	"help":             true,
+	"completion":       true,
+	"__complete":       true,
+	"__completeNoDesc": true,
+}
+
+var targetActions = map[string]bool{
+	"start":   true,
+	"stop":    true,
+	"restart": true,
+	"logs":    true,
+	"info":    true,
+	"status":  true,
+	"refresh": true,
+	"workers": true,
+	"octane":  true,
+	"rm":      true,
+}
+
+// NormalizeArgs rewrites target-first invocations like
+// "igor portal.valuequest:queue restart" into Cobra's command-first form
+// ("restart", "portal.valuequest:queue"), while keeping command-first
+// invocations working for backwards compatibility.
+func NormalizeArgs(args []string) []string {
+	if len(args) < 2 || strings.HasPrefix(args[0], "-") {
+		return args
+	}
+
+	if args[0] == "proxy" && args[1] == "logs" && (len(args) == 2 || strings.HasPrefix(args[2], "-")) {
+		out := make([]string, 0, len(args))
+		out = append(out, "logs", "proxy")
+		out = append(out, args[2:]...)
+		return out
+	}
+
+	if !topLevelCommands[args[0]] && targetActions[args[1]] {
+		out := make([]string, 0, len(args))
+		out = append(out, args[1], args[0])
+		out = append(out, args[2:]...)
+		return out
+	}
+
+	return args
+}
+
+func (a *App) ExecuteArgs(args []string) error {
+	root := a.RootCmd()
+	root.SetArgs(NormalizeArgs(args))
+	return root.Execute()
+}
+
 func Execute() int {
 	app := NewApp(nil, nil, os.Stdout, os.Stderr)
-	if err := app.RootCmd().Execute(); err != nil {
+	if err := app.ExecuteArgs(os.Args[1:]); err != nil {
 		app.UI.Error(err.Error())
 		app.Notify(err.Error())
 		return 1

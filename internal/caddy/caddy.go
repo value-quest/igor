@@ -346,7 +346,7 @@ func (m *Manager) ReloadProxy() (bool, error) {
 		return false, err
 	}
 	if !m.run.Run(bin, "reload", "--config", m.cfg.Caddyfile, "--adapter", "caddyfile").OK() {
-		return false, fmt.Errorf("proxy reload failed - check: igor logs proxy")
+		return false, fmt.Errorf("proxy reload failed - check: igor proxy logs")
 	}
 	return true, nil
 }

@@ -212,7 +212,7 @@ func (m *Manager) CheckAlive(name string, logOffset int64, wait time.Duration) e
 	}
 
 	return fmt.Errorf(
-		"%s is not running - it exited right after starting. Its log:\n%s\nlaunchd keeps retrying every 10s. Fix the command and run 'igor service add %s ...' again,\nor remove it with 'igor rm %s'.",
+		"%s is not running - it exited right after starting. Its log:\n%s\nlaunchd keeps retrying every 10s. Fix the command and run 'igor service add %s ...' again,\nor remove it with 'igor %s rm'.",
 		name, excerpt, name, name,
 	)
 }
